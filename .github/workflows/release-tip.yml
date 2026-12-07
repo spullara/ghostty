@@ -49,7 +49,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -234,7 +234,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -297,7 +297,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -384,7 +384,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -484,7 +484,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -629,7 +629,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -683,6 +683,12 @@ jobs:
           # Updater
           /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $SPARKLE_KEY_PUB" "macos/build/Release/Ghostty.app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Delete :SUEnableAutomaticChecks" "macos/build/Release/Ghostty.app/Contents/Info.plist"
+
+      # Finder rewrites accented file names in decomposed Unicode (NFD)
+      # when the app is dragged out of the DMG, which would no longer match
+      # the names sealed by the signature. Store them that way before signing.
+      - name: Decompose resource file names
+        run: .github/scripts/macos-nfd-filenames.sh macos/build/Release/Ghostty.app
 
       - name: Codesign app bundle
         env:
@@ -892,7 +898,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -946,6 +952,12 @@ jobs:
           # Updater
           /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $SPARKLE_KEY_PUB" "macos/build/Release/Ghostty.app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Delete :SUEnableAutomaticChecks" "macos/build/Release/Ghostty.app/Contents/Info.plist"
+
+      # Finder rewrites accented file names in decomposed Unicode (NFD)
+      # when the app is dragged out of the DMG, which would no longer match
+      # the names sealed by the signature. Store them that way before signing.
+      - name: Decompose resource file names
+        run: .github/scripts/macos-nfd-filenames.sh macos/build/Release/Ghostty.app
 
       - name: Codesign app bundle
         env:
@@ -1096,7 +1108,7 @@ jobs:
             connect-timeout = 60
             download-attempts = 10
             accept-flake-config = true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1150,6 +1162,12 @@ jobs:
           # Updater
           /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $SPARKLE_KEY_PUB" "macos/build/Release/Ghostty.app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Delete :SUEnableAutomaticChecks" "macos/build/Release/Ghostty.app/Contents/Info.plist"
+
+      # Finder rewrites accented file names in decomposed Unicode (NFD)
+      # when the app is dragged out of the DMG, which would no longer match
+      # the names sealed by the signature. Store them that way before signing.
+      - name: Decompose resource file names
+        run: .github/scripts/macos-nfd-filenames.sh macos/build/Release/Ghostty.app
 
       - name: Codesign app bundle
         env:
