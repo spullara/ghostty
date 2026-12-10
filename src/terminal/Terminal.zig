@@ -2798,6 +2798,14 @@ pub fn semanticPrompt(
 
             const screen: *Screen = self.screens.active;
 
+            // A new prompt starts its own line, so it ends any wrap onto
+            // this row. P doesn't: shells send it at column 0 to repaint
+            // a row of their own wrapped prompt.
+            if (screen.cursor.x == 0 and screen.cursor.page_row.wrap_continuation) {
+                rowClearWrapContinuation(screen.cursor.page_pin.*);
+                if (screen.cursor.page_pin.up(1)) |up| rowClearWrap(up);
+            }
+
             // "Subsequent text (until a OSC "133;B" or OSC "133;I" command)
             // is a prompt string (as if followed by OSC 133;P;k=i\007)."
             screen.cursorSetSemanticContent(.{
@@ -4893,6 +4901,17 @@ pub fn printAttributes(self: *Terminal, buf: []u8) ![]const u8 {
     }
 
     return writer.buffered();
+}
+
+/// Writes the XTMODKEYS report for modifyOtherKeys into buf and returns the
+/// written slice. This is the payload for XTQMODKEYS (both the `CSI ? 4 m`
+/// and `DCS $ q > 4 m ST` query forms) and is formatted as an XTMODKEYS
+/// control: `> 4 ; Pv m`. Ghostty's default encoder already emits the
+/// numeric form for ambiguous keys (mode 1), so the floor is 1; mode 2
+/// reports 2.
+pub fn modifyOtherKeysReport(self: *Terminal, buf: []u8) ![]const u8 {
+    const pv: u8 = if (self.flags.modify_other_keys_2) 2 else 1;
+    return try std.fmt.bufPrint(buf, ">4;{d}m", .{pv});
 }
 
 /// The modes for DECCOLM.
@@ -17178,6 +17197,27 @@ test "Terminal: printAttributes" {
     }
 }
 
+test "Terminal: modifyOtherKeysReport" {
+    const alloc = testing.allocator;
+    const io_impl = testing.io;
+    var t = try init(io_impl, alloc, .{ .rows = 5, .cols = 5 });
+    defer t.deinit(alloc);
+
+    var storage: [16]u8 = undefined;
+
+    // Default (mode 1): Ghostty always encodes ambiguous keys in the
+    // numeric form, so the floor is 1.
+    try testing.expectEqualStrings(">4;1m", try t.modifyOtherKeysReport(&storage));
+
+    // Mode 2.
+    t.flags.modify_other_keys_2 = true;
+    try testing.expectEqualStrings(">4;2m", try t.modifyOtherKeysReport(&storage));
+
+    // Back to mode 1.
+    t.flags.modify_other_keys_2 = false;
+    try testing.expectEqualStrings(">4;1m", try t.modifyOtherKeysReport(&storage));
+}
+
 test "Terminal: eraseDisplay complete then wide char at right edge" {
     const alloc = testing.allocator;
     const io_impl = testing.io;
@@ -18893,11 +18933,28 @@ test "Terminal: resize prompt redraw clears prompts that reflow splits or joins"
         "\x1b]133;A;redraw=last;cl=line\x07" ++ "first" ++ "\r\n" ++
         "\x1b]133;P;k=s\x07" ++ "abcdefghij";
 
-    // The same, but the input wrapped, so the cursor's row continues a
-    // row that bash won't redraw.
+    // The same, but the input wrapped. Readline redraws the line the
+    // cursor is on from that line's first row.
     const bash_wrapped = "out\r\n" ++
         "\x1b]133;A;redraw=last;cl=line\x07" ++ "first" ++ "\r\n" ++
         "\x1b]133;P;k=s\x07" ++ "abcdefghijklmno";
+
+    // Output that wrapped and ended in a carriage return, so the prompt
+    // starts on a row that continues the output's row.
+    const bash_after_cr = "0123456789abcdef\r\x1b[K" ++
+        "\x1b]133;A;redraw=last;cl=line\x07" ++ "$ ls";
+
+    // The prompt is printed over an old line that had wrapped, so its row
+    // still says that it continues onto the output below.
+    const bash_over_output = "0123456789abcdef\x1b[H" ++
+        "\x1b]133;A;redraw=last;cl=line\x07" ++ "$ ls";
+
+    // A command that filled its row, sent with the cursor moved back to
+    // its start. Readline wrote " \r" to wrap, so the next prompt starts
+    // on a row marked as continuing the command.
+    const bash_after_full_row = "\x1b]133;A;redraw=last;cl=line\x07" ++ "$ " ++
+        "\x1b]133;B\x07" ++ ": xxxxxxxx \r\x1b[A\x1b[C\x1b[C\r\n\r" ++
+        "\x1b]133;A;redraw=last;cl=line\x07" ++ "$ ";
 
     // After the resize, only the text the shell won't redraw is left. The
     // cleared prompt keeps the rows it had at the old width, because the
@@ -18916,12 +18973,23 @@ test "Terminal: resize prompt redraw clears prompts that reflow splits or joins"
         .{ .input = one_line, .cols = 30, .new_cols = 8, .text = "out", .x = 7, .y = 1 },
         .{ .input = one_line, .cols = 30, .new_cols = 40, .text = "out", .x = 20, .y = 1 },
         .{ .input = bash, .cols = 12, .new_cols = 6, .text = "out\nfirst", .x = 5, .y = 2 },
-        .{ .input = bash_wrapped, .cols = 12, .new_cols = 20, .text = "out\nfirst\nabcdefghijkl", .x = 3, .y = 3 },
+        // One column narrower is enough to split the row above the cursor.
+        .{ .input = bash_wrapped, .cols = 12, .new_cols = 11, .text = "out\nfirst", .x = 3, .y = 3 },
+        .{ .input = bash_wrapped, .cols = 12, .new_cols = 20, .text = "out\nfirst", .x = 3, .y = 3 },
+        .{ .input = bash_wrapped, .cols = 12, .new_cols = 6, .text = "out\nfirst", .x = 3, .y = 3 },
 
-        // The wrapped line above the cursor now takes one more row. Reflow
-        // keeps the same number of rows below the cursor, so the top row
-        // moves into scrollback.
-        .{ .input = bash_wrapped, .cols = 12, .new_cols = 6, .text = "out\nfirst\nabcdef\nghijkl", .x = 3, .y = 3 },
+        // The line takes three rows. If widening joined the two above the
+        // cursor, bash would move up two rows and redraw over "first".
+        .{ .input = bash_wrapped, .cols = 6, .new_cols = 20, .text = "out\nfirst", .x = 3, .y = 4 },
+
+        // The output above the prompt isn't part of the line bash redraws.
+        .{ .input = bash_after_cr, .cols = 12, .new_cols = 20, .text = "0123456789ab", .x = 4, .y = 1 },
+
+        // Nor is the output below it.
+        .{ .input = bash_over_output, .cols = 12, .new_cols = 20, .text = "\ncdef", .x = 4, .y = 0 },
+
+        // Nor is the previous command.
+        .{ .input = bash_after_full_row, .cols = 12, .new_cols = 20, .text = "$ : xxxxxxxx", .x = 2, .y = 1 },
     };
 
     for (cases) |case| {
@@ -18972,6 +19040,72 @@ test "Terminal: resize prompt redraw keeps the previous prompt when reflow joins
         const p = t.screens.active.pages.pin(.{ .screen = .{ .y = @intCast(y) } }).?;
         try testing.expectEqual(mark, p.rowAndCell().row.semantic_prompt);
     }
+}
+
+test "Terminal: resize reflow doesn't join a prompt onto the row above" {
+    const alloc = testing.allocator;
+    const io_impl = testing.io;
+    var t = try init(io_impl, alloc, .{ .cols = 12, .rows = 5 });
+    defer t.deinit(alloc);
+
+    // Output wraps, then the shell returns to the start of the wrapped
+    // row and clears it before printing its prompt there.
+    {
+        var s = t.vtStream();
+        defer s.deinit();
+        s.nextSlice("0123456789abcdef\r\x1b[K" ++
+            "\x1b]133;A;redraw=0\x07" ++ "$ " ++ "\x1b]133;B\x07" ++ "ls");
+    }
+
+    try t.resize(alloc, .{ .cols = 20, .rows = 5 });
+
+    const str = try t.plainString(alloc);
+    defer alloc.free(str);
+    try testing.expectEqualStrings("0123456789ab\n$ ls", str);
+}
+
+test "Terminal: OSC133A at x=0 ends a wide char wrap above it" {
+    const alloc = testing.allocator;
+    const io_impl = testing.io;
+    var t = try init(io_impl, alloc, .{ .cols = 12, .rows = 5 });
+    defer t.deinit(alloc);
+
+    // The wide char wraps and leaves a spacer head in the last column.
+    {
+        var s = t.vtStream();
+        defer s.deinit();
+        s.nextSlice("0123456789a中\r\x1b]133;A\x07");
+    }
+    t.screens.active.cursor.page_pin.node.page().assertIntegrity();
+
+    const pages = &t.screens.active.pages;
+    try testing.expect(!pages.getCell(.{ .active = .{ .x = 0, .y = 0 } }).?.row.wrap);
+    try testing.expect(!pages.getCell(.{ .active = .{ .x = 0, .y = 1 } }).?.row.wrap_continuation);
+    try testing.expectEqual(
+        Cell.Wide.narrow,
+        pages.getCell(.{ .active = .{ .x = 11, .y = 0 } }).?.cell.wide,
+    );
+}
+
+test "Terminal: OSC133P at x=0 keeps a wrapped prompt's wrap" {
+    const alloc = testing.allocator;
+    const io_impl = testing.io;
+    var t = try init(io_impl, alloc, .{ .cols = 12, .rows = 5 });
+    defer t.deinit(alloc);
+
+    // The shell repaints the prompt's second row, starting with P at x=0.
+    {
+        var s = t.vtStream();
+        defer s.deinit();
+        s.nextSlice("\x1b]133;A;redraw=0\x07" ++ "0123456789abcdef" ++
+            "\r\x1b]133;P;k=i\x07" ++ "cdef");
+    }
+
+    try t.resize(alloc, .{ .cols = 20, .rows = 5 });
+
+    const str = try t.plainString(alloc);
+    defer alloc.free(str);
+    try testing.expectEqualStrings("0123456789abcdef", str);
 }
 
 test "Terminal: resize prompt redraw doesn't pile up prompts when zsh redraws" {
